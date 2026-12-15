@@ -1,24 +1,21 @@
 {
-    "manifest_version": 3,
-    "name": "Screen Time Tracker",
-    "version": "1.0",
-    "permissions": [
-        "tabs",
-        "storage"
-    ],
-    "host_permissions": [
-        "<all_urls>"
-    ],
-    "background": {
-        "service_worker": "background.js"
-    },
-    "icons": {
-        "128": "icon.png"
-    },
-    "action": {
-        "default_popup": "index.html",
-        "default_icon": {
-            "128": "icon.png"
-        }
-    }
+  "manifest_version": 3,
+  "name": "Screen Time",
+  "version": "1.0.13",
+  "description": "Tracks time spent on each website locally and shows daily and all-time totals.",
+  "icons": {
+    "16": "icon.png",
+    "48": "icon.png",
+    "128": "icon.png"
+  },
+  "permissions": ["tabs", "storage", "idle", "alarms"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_icon": "icon.png",
+    "default_popup": "index.html",
+    "default_title": "Screen Time"
+  }
 }

@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react"
+import { useEffect, useMemo, useState } from "react"
 
 export interface SiteTime {
   domain: string
@@ -13,131 +13,119 @@ export interface AggregateStats {
   totalAllTime: number
 }
 
-function formatTime(totalSeconds: number): string {
-  const hours = Math.floor(totalSeconds / 3600)
-  const minutes = Math.floor((totalSeconds % 3600) / 60)
-  const seconds = totalSeconds % 60
+/**
+ * One format for the whole UI:
+ *   < 1 hour  -> "Xmin Ysec"        (minute part omitted when zero)
+ *   >= 1 hour -> "Hhr Mmin S.ssec"    (minute part omitted when zero)
+ * Seconds are always rounded to one decimal place.
+ */
+export function formatTime(totalSeconds: number): string {
+  const safe = Number.isFinite(totalSeconds) && totalSeconds > 0 ? totalSeconds : 0
+  // Round to tenths first so a value like 3599.96 carries into 1hr 0.0sec.
+  const tenths = Math.round(safe * 10)
+  const hours = Math.floor(tenths / 36000)
+  const minutes = Math.floor((tenths % 36000) / 600)
+  const seconds = (tenths % 600) / 10
 
-  if (hours > 0) return `${hours}h ${minutes}m`
-  if (minutes > 0) return `${minutes}m ${seconds}s`
-  return `${seconds}s`
+  if (hours > 0) {
+    const parts = [`${hours}hr`]
+    if (minutes > 0) parts.push(`${minutes}min`)
+    parts.push(`${seconds.toFixed(1)}sec`)
+    return parts.join(" ")
+  }
+
+  const secondsPart = `${seconds.toFixed(1)}sec`
+  return minutes > 0 ? `${minutes}min ${secondsPart}` : secondsPart
 }
 
-export { formatTime }
+type Store = Record<string, number>
 
-function todayString() {
-  const d = new Date()
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, "0")
-  const day = String(d.getDate()).padStart(2, "0")
-  return `${y}-${m}-${day}`
-}
-
-export function useAvailableDates(): string[] {
-  const [dates, setDates] = useState<string[]>([])
-
-  const scan = useCallback(async () => {
-    const result = await chrome.storage.local.get(null)
-    const prefixes = new Set<string>()
-
-    for (const key of Object.keys(result)) {
-      const idx = key.indexOf("|")
-      if (idx !== -1) {
-        prefixes.add(key.slice(0, idx))
+function readStore(): Promise<Store> {
+  return new Promise((resolve) => {
+    chrome.storage.local.get(null, (items) => {
+      const result: Store = {}
+      for (const [key, value] of Object.entries(items)) {
+        const seconds = typeof value === "number" ? value : Number(value)
+        if (Number.isFinite(seconds)) result[key] = seconds
       }
-    }
-
-    setDates(
-      Array.from(prefixes).sort((a, b) => b.localeCompare(a))
-    )
-  }, [])
-
-  useEffect(() => {
-    scan()
-    const listener = () => scan()
-    chrome.storage.local.onChanged.addListener(listener)
-    return () => chrome.storage.local.onChanged.removeListener(listener)
-  }, [scan])
-
-  return dates
-}
-
-export function useScreenTime(dateKey?: string) {
-  const key = dateKey ?? todayString()
-  const [sites, setSites] = useState<SiteTime[]>([])
-
-  const fetchData = useCallback(async () => {
-    const result = await chrome.storage.local.get(null)
-    const prefix = `${key}|`
-    const data: SiteTime[] = Object.entries(result)
-      .filter(([k]) => k.startsWith(prefix))
-      .map(([k, seconds]) => ({
-        domain: k.slice(prefix.length),
-        totalSeconds: seconds as number,
-      }))
-      .sort((a, b) => b.totalSeconds - a.totalSeconds)
-
-    setSites(data)
-  }, [key])
-
-  useEffect(() => {
-    fetchData()
-
-    const listener = () => fetchData()
-    chrome.storage.local.onChanged.addListener(listener)
-    return () => chrome.storage.local.onChanged.removeListener(listener)
-  }, [fetchData])
-
-  const totalTime = sites.reduce((acc, s) => acc + s.totalSeconds, 0)
-
-  return { sites, totalTime, formatTime }
-}
-
-export function useAggregateStats() {
-  const [stats, setStats] = useState<AggregateStats>({
-    siteTotals: [],
-    mostActiveDay: "",
-    leastActiveDay: "",
-    mostVisitedSite: "",
-    totalAllTime: 0,
+      resolve(result)
+    })
   })
+}
 
-  const fetchStats = useCallback(async () => {
-    const result = await chrome.storage.local.get(null)
-    const domainTotals: Record<string, number> = {}
-    const dayTotals: Record<string, number> = {}
-
-    for (const [key, value] of Object.entries(result)) {
-      const idx = key.indexOf("|")
-      if (idx === -1) continue
-      const date = key.slice(0, idx)
-      const domain = key.slice(idx + 1)
-      const seconds = value as number
-
-      domainTotals[domain] = (domainTotals[domain] || 0) + seconds
-      dayTotals[date] = (dayTotals[date] || 0) + seconds
-    }
-
-    const siteTotals = Object.entries(domainTotals)
-      .map(([domain, totalSeconds]) => ({ domain, totalSeconds }))
-      .sort((a, b) => b.totalSeconds - a.totalSeconds)
-
-    const totalAllTime = siteTotals.reduce((acc, s) => acc + s.totalSeconds, 0)
-
-    const days = Object.entries(dayTotals).sort((a, b) => b[1] - a[1])
-    const mostActiveDay = days[0]?.[0] ?? ""
-    const leastActiveDay = days[days.length - 1]?.[0] ?? ""
-    const mostVisitedSite = siteTotals[0]?.domain ?? ""
-
-    setStats({ siteTotals, mostActiveDay, leastActiveDay, mostVisitedSite, totalAllTime })
-  }, [])
+function useStore(): Store {
+  const [store, setStore] = useState<Store>({})
 
   useEffect(() => {
-    fetchStats()
-    const listener = () => fetchStats()
-    chrome.storage.local.onChanged.addListener(listener)
-    return () => chrome.storage.local.onChanged.removeListener(listener)
-  }, [fetchStats])
+    let alive = true
+    const load = () => readStore().then((next) => { if (alive) setStore(next) })
+    void load()
+    chrome.storage.onChanged.addListener(load)
+    return () => {
+      alive = false
+      chrome.storage.onChanged.removeListener(load)
+    }
+  }, [])
 
-  return stats
+  return store
+}
+
+export function useScreenTime(date: string) {
+  const store = useStore()
+
+  const sites = useMemo<SiteTime[]>(() => {
+    const prefix = `${date}|`
+    return Object.entries(store)
+      .filter(([key, seconds]) => key.startsWith(prefix) && seconds > 0)
+      .map(([key, seconds]) => ({ domain: key.slice(prefix.length), totalSeconds: seconds }))
+      .sort((a, b) => b.totalSeconds - a.totalSeconds)
+  }, [store, date])
+
+  const totalTime = sites.reduce((sum, site) => sum + site.totalSeconds, 0)
+  return { sites, totalTime }
+}
+
+export function useAggregateStats(): AggregateStats {
+  const store = useStore()
+
+  return useMemo(() => {
+    const byDomain = new Map<string, number>()
+    const byDay = new Map<string, number>()
+    let totalAllTime = 0
+
+    for (const [key, seconds] of Object.entries(store)) {
+      if (seconds <= 0) continue
+      const separator = key.indexOf("|")
+      if (separator < 0) continue
+      const day = key.slice(0, separator)
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) continue
+      const domain = key.slice(separator + 1)
+
+      byDomain.set(domain, (byDomain.get(domain) ?? 0) + seconds)
+      byDay.set(day, (byDay.get(day) ?? 0) + seconds)
+      totalAllTime += seconds
+    }
+
+    const siteTotals = Array.from(byDomain, ([domain, totalSeconds]) => ({
+      domain,
+      totalSeconds,
+    })).sort((a, b) => b.totalSeconds - a.totalSeconds)
+
+    const days = Array.from(byDay.entries())
+    const mostActiveDay = days.length
+      ? days.reduce((best, current) => (current[1] > best[1] ? current : best))[0]
+      : "—"
+    const leastActiveDay = days.length
+      ? days.reduce((best, current) => (current[1] < best[1] ? current : best))[0]
+      : "—"
+    const mostVisitedSite = siteTotals.length ? siteTotals[0].domain : "—"
+
+    return {
+      siteTotals,
+      mostActiveDay,
+      leastActiveDay,
+      mostVisitedSite,
+      totalAllTime,
+    }
+  }, [store])
 }

@@ -1,18 +1,9 @@
-import { useState, useCallback } from "react"
+import { useState } from "react"
+import { Bar, BarChart, Tooltip, XAxis, YAxis } from "recharts"
 import {
-  PieChart,
-  Pie,
-  Cell,
-  Tooltip,
-  BarChart,
-  Bar,
-  XAxis,
-  YAxis,
-} from "recharts"
-import {
-  useScreenTime,
-  useAggregateStats,
   formatTime,
+  useAggregateStats,
+  useScreenTime,
 } from "./hooks/use-screen-time"
 
 const COLORS = [
@@ -27,117 +18,154 @@ const COLORS = [
 
 type Tab = "today" | "history"
 
-function App() {
-  const d = new Date()
-  const todayStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`
-  const [tab, setTab] = useState<Tab>("today")
-  const { sites: todaySites, totalTime: todayTotal } = useScreenTime(todayStr)
-  const { siteTotals, mostActiveDay, leastActiveDay, mostVisitedSite } =
-    useAggregateStats()
+function Favicon({ domain, color }: { domain: string; color: string }) {
+  const [failed, setFailed] = useState(false)
 
-  const [deleting, setDeleting] = useState(false)
-  const handleDelete = useCallback(async () => {
-    setDeleting(true)
-    await chrome.storage.local.clear()
-    setDeleting(false)
-  }, [])
-
-  const exportCSV = useCallback(async () => {
-    const result = await chrome.storage.local.get(null)
-    const rows = Object.entries(result)
-      .filter(([key]) => key.includes("|"))
-      .map(([key, seconds]) => {
-        const [date, ...rest] = key.split("|")
-        const domain = rest.join("|")
-        const total = seconds as number
-        const h = Math.floor(total / 3600)
-        const m = Math.floor((total % 3600) / 60)
-        const s = total % 60
-        return `${date},${domain},${total},${h}h ${m}m ${s}s`
-      })
-
-    const csv = "Date,Domain,Total Seconds,Time\n" + rows.join("\n")
-    const blob = new Blob([csv], { type: "text/csv" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = "screen-time-export.csv"
-    a.click()
-    URL.revokeObjectURL(url)
-  }, [])
-
-  const hasData = siteTotals.length > 0
-  const isHistory = tab === "history"
-
-  const barData = siteTotals.slice(0, 6).map((s) => ({
-    name: s.domain.length > 10 ? s.domain.slice(0, 8) + "…" : s.domain,
-    fullName: s.domain,
-    value: s.totalSeconds,
-  }))
-
-  const pieSites = isHistory ? siteTotals : todaySites
-  const pieTotal = isHistory
-    ? siteTotals.reduce((a, s) => a + s.totalSeconds, 0)
-    : todayTotal
-
-  const chartData = pieSites.map((s) => ({
-    name: s.domain,
-    value: s.totalSeconds,
-  }))
-
-  function tooltipFn(props: Record<string, unknown>) {
-    const active = props.active as boolean | undefined
-    const payload = props.payload as Array<{ name: string; value: number; payload: { fullName?: string } }> | undefined
-    if (!active || !payload?.length) return null
-    const d = payload[0]
+  if (failed) {
     return (
-      <div className="rounded-md border bg-popover px-3 py-1.5 text-xs shadow-md">
-        <p className="font-medium">{d.payload?.fullName || d.name}</p>
-        <p className="text-muted-foreground">{formatTime(d.value)}</p>
-      </div>
+      <span
+        className="size-4 shrink-0 rounded-full"
+        style={{ backgroundColor: color }}
+      />
     )
   }
 
   return (
-    <div className="w-80 p-4 space-y-3">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-lg font-semibold">{formatTime(pieTotal)}</span>
+    <img
+      src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=32`}
+      width={16}
+      height={16}
+      alt=""
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      className="size-4 shrink-0 rounded-sm"
+      onError={() => setFailed(true)}
+    />
+  )
+}
 
-        {hasData && (
-          <div className="flex gap-1 pb-0.5">
-            {(["today", "history"] as const).map((t) => (
-              <button
-                key={t}
-                onClick={() => setTab(t)}
-                data-active={tab === t}
-                className="shrink-0 rounded-md px-2.5 py-1 text-xs font-medium transition-colors data-[active=true]:bg-primary data-[active=true]:text-primary-foreground data-[active=false]:bg-muted data-[active=false]:text-muted-foreground hover:opacity-80"
-              >
-                {t === "today" ? "Today" : "History"}
-              </button>
-            ))}
-          </div>
-        )}
+function todayString() {
+  const d = new Date()
+  const pad = (n: number) => String(n).padStart(2, "0")
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+}
+
+function shortDate() {
+  const d = new Date()
+  const months = [
+    "jan", "feb", "mar", "apr", "may", "jun",
+    "jul", "aug", "sep", "oct", "nov", "dec",
+  ]
+  return `${d.getDate()} ${months[d.getMonth()]} ${d.getFullYear()}`
+}
+
+function csvCell(value: string) {
+  return /[",\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value
+}
+
+function App() {
+  const [tab, setTab] = useState<Tab>("today")
+  const { sites: todaySites, totalTime: todayTotal } = useScreenTime(todayString())
+  const { siteTotals, mostActiveDay, leastActiveDay, mostVisitedSite, totalAllTime } =
+    useAggregateStats()
+  const [clearing, setClearing] = useState(false)
+
+  const isHistory = tab === "history"
+  const viewSites = isHistory ? siteTotals : todaySites
+  const viewTotal = isHistory ? totalAllTime : todayTotal
+  const hasData = viewSites.length > 0
+
+  const barData = viewSites.slice(0, 6).map((site) => ({
+    name: site.domain.length > 10 ? `${site.domain.slice(0, 8)}…` : site.domain,
+    fullName: site.domain,
+    value: site.totalSeconds,
+  }))
+
+  function exportCsv() {
+    chrome.storage.local.get(null, (items) => {
+      const rows: string[][] = [["Date", "Domain", "Total Seconds", "Time"]]
+      for (const [key, value] of Object.entries(items)) {
+        const separator = key.indexOf("|")
+        if (separator < 0) continue
+        const date = key.slice(0, separator)
+        const domain = key.slice(separator + 1)
+        const seconds = Number(value)
+        if (!Number.isFinite(seconds)) continue
+        rows.push([date, domain, String(seconds), formatTime(seconds)])
+      }
+
+      const csv = rows.map((row) => row.map(csvCell).join(",")).join("\n")
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }))
+      const link = document.createElement("a")
+      link.href = url
+      link.download = `screen-time-${todayString()}.csv`
+      link.click()
+      URL.revokeObjectURL(url)
+    })
+  }
+
+  function clearAll() {
+    if (!window.confirm("Delete all locally stored screen-time data?")) return
+    setClearing(true)
+    chrome.storage.local.clear(() => window.location.reload())
+  }
+
+  return (
+    <div className="w-80 bg-white p-4 text-sm text-gray-900">
+      <div className="mb-3 flex items-center justify-between">
+        <h1 className="text-base font-semibold">Screen Time</h1>
+        <span className="text-xs text-gray-500">{isHistory ? "All time" : shortDate()}</span>
+      </div>
+
+      <div className="mb-3 grid grid-cols-2 gap-1 rounded-lg bg-gray-100 p-1">
+        <button
+          type="button"
+          onClick={() => setTab("today")}
+          className={`rounded-md py-1 text-xs font-medium ${!isHistory ? "bg-white shadow" : "text-gray-500"}`}
+        >
+          Today
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab("history")}
+          className={`rounded-md py-1 text-xs font-medium ${isHistory ? "bg-white shadow" : "text-gray-500"}`}
+        >
+          History
+        </button>
+      </div>
+
+      <div className="mb-3 rounded-lg border p-3 text-center">
+        <p className="text-xs text-gray-500">
+          {isHistory ? "Total all time" : "Total today"}
+        </p>
+        <span className="text-lg font-semibold">{formatTime(viewTotal)}</span>
       </div>
 
       {isHistory && hasData && (
-        <div className="grid grid-cols-3 gap-2 text-center text-xs">
+        <div className="mb-3 grid grid-cols-3 gap-2 text-center text-xs">
           <div className="rounded-md border px-2 py-1.5">
-            <p className="text-muted-foreground">Top Site</p>
+            <p className="text-gray-500">Top Site</p>
             <p className="truncate font-medium">{mostVisitedSite}</p>
           </div>
           <div className="rounded-md border px-2 py-1.5">
-            <p className="text-muted-foreground">Most Day</p>
+            <p className="text-gray-500">Most Day</p>
             <p className="truncate font-medium">{mostActiveDay}</p>
           </div>
           <div className="rounded-md border px-2 py-1.5">
-            <p className="text-muted-foreground">Least Day</p>
+            <p className="text-gray-500">Least Day</p>
             <p className="truncate font-medium">{leastActiveDay}</p>
           </div>
         </div>
       )}
 
-      {isHistory && hasData && (
-        <div className="flex justify-center">
+      {!hasData && (
+        <p className="py-4 text-center text-sm text-gray-500">
+          {isHistory ? "No history data." : "No data for today."}
+        </p>
+      )}
+
+      {hasData && (
+        <div className="mb-3 flex justify-center">
           <BarChart width={288} height={160} data={barData}>
             <XAxis
               dataKey="name"
@@ -147,83 +175,63 @@ function App() {
               interval={0}
             />
             <YAxis hide />
+            <Tooltip
+              cursor={{ fill: "rgba(0, 0, 0, 0.04)" }}
+              content={({ active, payload }) => {
+                const item = payload?.[0]?.payload as
+                  | { fullName: string; value: number }
+                  | undefined
+                if (!active || !item) return null
+                return (
+                  <div className="rounded-md border bg-white px-2 py-1 text-xs shadow">
+                    <p className="font-medium">{item.fullName}</p>
+                    <p className="text-gray-500">{formatTime(item.value)}</p>
+                  </div>
+                )
+              }}
+            />
             <Bar dataKey="value" radius={[4, 4, 0, 0]} fill="hsl(220, 70%, 50%)" />
-            <Tooltip content={tooltipFn} cursor={{ fill: "transparent" }} />
           </BarChart>
         </div>
       )}
 
-      {pieSites.length === 0 && (
-        <p className="text-sm text-muted-foreground text-center py-4">
-          {isHistory ? "No history data." : "No data for today."}
-        </p>
-      )}
-
-      {pieSites.length > 0 && (
-        <div className="flex justify-center">
-          <PieChart width={240} height={180}>
-            <Pie
-              data={chartData}
-              cx="50%"
-              cy="50%"
-              innerRadius={50}
-              outerRadius={80}
-              dataKey="value"
-              strokeWidth={0}
-            >
-              {chartData.map((_, i) => (
-                <Cell key={i} fill={COLORS[i % COLORS.length]} />
-              ))}
-            </Pie>
-            <Tooltip content={tooltipFn} />
-          </PieChart>
-        </div>
-      )}
-
-      {pieSites.length > 0 && (
-        <div className="space-y-1">
-          {pieSites.map((site, i) => (
-            <div
+      {hasData && (
+        <ul className="mb-3 space-y-1">
+          {viewSites.map((site, index) => (
+            <li
               key={site.domain}
-              className="flex items-center justify-between rounded-md border px-3 py-2 text-sm"
+              className="flex items-center justify-between gap-2 rounded-md border px-2 py-1.5"
             >
-              <span className="flex items-center gap-2 truncate max-w-[180px]">
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{ backgroundColor: COLORS[i % COLORS.length] }}
-                />
+              <span className="flex max-w-[180px] items-center gap-2 truncate">
+                <Favicon domain={site.domain} color={COLORS[index % COLORS.length]} />
                 {site.domain}
               </span>
-              <span className="text-muted-foreground shrink-0">
+              <span className="shrink-0 text-xs text-gray-600">
                 {formatTime(site.totalSeconds)}
               </span>
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
 
-      {isHistory && hasData && (
-        <div className="flex items-center justify-center gap-3 pt-1">
+      {isHistory && (
+        <div className="flex gap-2">
           <button
-            onClick={exportCSV}
-            className="text-xs text-muted-foreground hover:text-primary transition-colors"
+            type="button"
+            onClick={exportCsv}
+            className="flex-1 rounded-md bg-gray-900 px-2 py-1.5 text-xs font-medium text-white"
           >
             Export CSV
           </button>
           <button
-            onClick={handleDelete}
-            disabled={deleting}
-            className="text-xs text-muted-foreground hover:text-destructive transition-colors disabled:opacity-50"
+            type="button"
+            onClick={clearAll}
+            disabled={clearing}
+            className="flex-1 rounded-md border px-2 py-1.5 text-xs font-medium text-red-600 disabled:opacity-50"
           >
-            {deleting ? "Deleting…" : "Delete all data"}
+            Clear data
           </button>
         </div>
-      )}
-
-      {!hasData && (
-        <p className="text-sm text-muted-foreground text-center py-8">
-          No data yet. Start browsing!
-        </p>
       )}
     </div>
   )

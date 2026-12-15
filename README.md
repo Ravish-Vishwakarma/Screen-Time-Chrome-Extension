@@ -1,86 +1,59 @@
-# Screen Time Tracker
+# Screen Time — Chrome Extension
 
-A Chrome extension that tracks how much time you spend on each website, organized by day.
-
-## Screenshots
-<img width="314" height="592" alt="image" src="https://github.com/user-attachments/assets/e237cc0c-0384-4957-9206-18425185982e" />
-<img width="311" height="594" alt="image" src="https://github.com/user-attachments/assets/81d6a9a5-f8c8-420f-877b-e58b9b8806d1" />
-
-
+A local-only Chrome extension that tracks how much time you spend on each website, with daily and all-time totals.
 
 ## Features
 
-- **Automatic time tracking** — records time per domain, saved every 5 seconds and on tab switches
-- **Per-day storage** — data is organized by date so you can review past days
-- **Today / History tabs** — view today's breakdown or aggregated stats across all dates
-- **Pie chart** — visual breakdown of time spent on each site for the selected view
-- **Bar chart** — top 6 sites ranked by total all-time time (History tab)
-- **Extension badge** — shows current site's time on the extension icon
-- **CSV export** — download all data as a CSV file
-- **Delete all data** — clear all tracked history
-- **Skips internal pages** — new tab pages, `chrome://` URLs, etc. are not tracked
+- **Today / History views** — daily breakdown or all-time aggregated stats
+- **Bar chart** — top 6 sites for the selected view (Today or History)
+- **Site favicons** — each row shows the site's icon, with a coloured-dot fallback
+- **One time format everywhere** — `Xmin Ysec` under an hour, `Hhr Mmin S.ssec` when an hour or more (seconds to one decimal place); the minute part is omitted when it is zero, e.g. `2.3sec`, `5min 12.4sec`, `1hr 5min 12.3sec`
+- **Badge** — shows whole minutes for the current day
+- **CSV export** — every stored `YYYY-MM-DD|domain` row with raw seconds and formatted time
+- **Clear data** — wipes all locally stored data
+- **Idle-aware tracking** — pauses after 8 minutes idle or when the screen locks
 
-## Tech Stack
+## Tech stack
 
-- **Vite** — build tool
-- **React 19** — UI framework
-- **TypeScript** — type safety
+- **Vite + React + TypeScript** — popup UI
+- **Plain JavaScript ES modules** — `public/background.js` service worker and `public/storage.js`
+- **Recharts** — bar charts
 - **Tailwind CSS v4** — styling
-- **Recharts** — pie and bar charts
-- **shadcn/ui** — component primitives
-- **Chrome Extensions MV3** — Manifest V3
 
-## Project Structure
+## Structure
 
 ```
-src/
-├── background.ts            # Service worker: tracking logic, badge, interval saves
-├── App.tsx                  # Popup UI: tabs, charts, domain list
-├── main.tsx                 # React entry point
-├── index.css                # Tailwind + CSS variables + theme
-├── hooks/
-│   └── use-screen-time.ts   # Custom hooks: useScreenTime, useAggregateStats
-├── components/
-│   └── ui/
-│       └── button.tsx        # shadcn Button component
-└── lib/
-    └── utils.ts              # cn() utility for class merging
-
-public/
-└── manifest.json             # Extension manifest
-
-dist/                          # Build output (loaded as unpacked extension)
-├── background.js
+Screen-Time-Chrome-Extension/
 ├── index.html
-├── manifest.json
-└── assets/
+├── package.json
+├── vite.config.ts
+├── public/
+│   ├── manifest.json           # MV3 manifest (no host_permissions)
+│   ├── icon.png                # extension/toolbar icon (128x128)
+│   ├── background.js           # event-driven service worker
+│   └── storage.js              # local storage helpers
+├── src/
+│   ├── App.tsx                 # popup UI, charts, favicons, CSV
+│   ├── main.tsx
+│   ├── index.css
+│   └── hooks/use-screen-time.ts # storage hooks + shared formatTime()
+└── dist/                        # loadable unpacked extension (after build)
 ```
 
-## Data Storage
+## Permissions
 
-Data is stored in `chrome.storage.local` using the key format:
+Only `tabs`, `storage`, `idle`, and `alarms` are requested. There are no `host_permissions`, no blocking, and no cross-device sync.
 
-```
-YYYY-MM-DD|domain.com
-```
+## Privacy
 
-Each key stores the total seconds spent on that domain for that date.
+Only hostnames are stored — no page paths, titles, or content. Usage data is never synced or uploaded, and the manifest requests no `host_permissions`. When the popup is open, it does request favicon images from Google's public favicon service (`google.com/s2/favicons`); that request contains the domain name of each listed site. `referrerPolicy="no-referrer"` is set, and missing icons fall back to a coloured dot.
 
-## Build & Install
+## Build / load
 
 ```bash
 npm install
+npm run lint
 npm run build
 ```
 
-1. Open `chrome://extensions`
-2. Enable **Developer mode**
-3. Click **Load unpacked**
-4. Select the `dist/` directory
-
-## Development
-
-```bash
-npm run dev      # Vite dev server (for popup UI)
-npm run build    # TypeScript check + production build
-```
+Then load `dist/` in `chrome://extensions` with **Developer mode** enabled → **Load unpacked**.
